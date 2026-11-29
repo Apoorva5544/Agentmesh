@@ -78,7 +78,7 @@ Notes you should read before using it:
 | Agent runs with costed traces, dashboard, OTel spans | implemented and tested |
 | Four providers (OpenAI, Anthropic, Sarvam, Ollama) | code present; **not** live-verified (needs keys/Ollama) |
 | Public demo | live and verified as listed above |
-| Docker image | published and pull-verified as `apoorva010/agentmesh:0.1.0` / `:latest` (2026-11-29) |
+| Docker image | published and pull-verified as [`apoorva010/agentmesh:0.1.0` / `:latest`](https://hub.docker.com/r/apoorva010/agentmesh) (2026-11-29) |
 | Performance headlines ("97% faster", "11,842 requests, 0 failures") | withdrawn — see [`benchmarks/RESULTS.md`](benchmarks/RESULTS.md) |
 | Acme Insurance case study | hypothetical scenario, not a real customer |
 
@@ -439,10 +439,12 @@ docker compose --profile local-llm up -d   # gateway + Postgres + Redis + Ollama
 curl -fsS http://localhost:8000/health
 ```
 
-A published image exists at **`apoorva010/agentmesh`**: both `0.1.0` and `latest`
-were pushed and pull-verified on 2026-11-29. The OCI
-`org.opencontainers.image.revision` label carries the exact source commit the
-image was built from, so the image tag and the repository commit stay in sync.
+A published convenience image is available on Docker Hub at
+**[`apoorva010/agentmesh`](https://hub.docker.com/r/apoorva010/agentmesh)**;
+both `0.1.0` and `latest` were pushed and pull-verified on 2026-11-29. The OCI
+`org.opencontainers.image.revision` label shows the source revision used for
+that published build. Build from this repository, or publish from your own fork
+with the workflow below, when you need the image to match a specific commit.
 
 ```bash
 docker pull apoorva010/agentmesh:0.1.0

@@ -120,7 +120,8 @@ cloudflared tunnel --url http://localhost:8000   # prints a public https URL
 
 The same root `Dockerfile` used by Koyeb can be built locally and pushed to any
 registry you control. It runs as a non-root user, includes a `/health` health
-check, and bakes in no credentials. A convenience image is published as
+check, and bakes in no credentials. A convenience image is published on
+[Docker Hub](https://hub.docker.com/r/apoorva010/agentmesh) as
 `apoorva010/agentmesh:0.1.0` / `:latest` (pull-verified 2026-11-29); for
 production, prefer building from your own fork so image provenance matches your
 code. The optional GitHub Actions workflow pushes only when you add your own

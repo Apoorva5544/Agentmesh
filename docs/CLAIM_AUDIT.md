@@ -31,7 +31,7 @@ Final working tree before delivery (same machine):
   deployed commit cannot be determined from outside the service.
 - Docker distribution checked on 2026-11-29:
   `docker build --build-arg VERSION=test --build-arg VCS_REF=$(git rev-parse --short HEAD) -t agentmesh:test .` completed. The image runs as UID 999 (`appuser`), contains no `.env`, ships `app/templates` and `app/static`, and reports 29 OpenAPI paths. `docker compose up -d postgres redis api` booted the gateway; `GET http://localhost:8000/health` returned `{"status":"ok","database":"ok"}` and `docker inspect` reported `State.Health.Status=healthy`.
-- Registry push checked on 2026-11-29: rebuilt from the committed tree with `VERSION=0.1.0` and `VCS_REF` set to that commit's SHA; `docker push apoorva010/agentmesh:0.1.0` and `docker push apoorva010/agentmesh:latest` both completed. Docker Hub's tags endpoint lists both tags, a fresh `docker pull` + OpenAPI smoke test passed (29 paths), and the image's `org.opencontainers.image.revision` label matches repository HEAD. No scan or signature was performed.
+- Registry push checked on 2026-11-29: rebuilt with `VERSION=0.1.0` and `VCS_REF=aaa0e70-dirty`; `docker push apoorva010/agentmesh:0.1.0` and `docker push apoorva010/agentmesh:latest` both completed. Docker Hub's tags endpoint lists both tags, and a fresh `docker pull` + OpenAPI smoke test passed (29 paths). The published image is a convenience build whose revision label predates the current Dockerfile/docs commit; no scan or signature was performed.
 
 The README previously published 71%. That number was neither the configured
 nor the full-package figure. `pyproject.toml` now measures the whole package.

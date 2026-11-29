@@ -1,10 +1,12 @@
 # Docker: build, run, and publish under your own namespace
 
 AgentMesh is distributed as **source plus a production-shaped `Dockerfile`**.
-An image was published under `apoorva010/agentmesh` on 2026-11-29 using the
-account owner's credentials; anyone can also build the image and push it to a
-registry they control. The optional GitHub Actions workflow pushes only when
-*you* add your own registry credentials — none are stored in the repository.
+A convenience image was published under
+[`apoorva010/agentmesh`](https://hub.docker.com/r/apoorva010/agentmesh) on
+2026-11-29 using the account owner's credentials; anyone can also build the
+image and push it to a registry they control. The optional GitHub Actions
+workflow pushes only when *you* add your own registry credentials — none are
+stored in the repository.
 
 ## Published image (2026-11-29)
 
@@ -13,10 +15,13 @@ registry they control. The optional GitHub Actions workflow pushes only when
 | `apoorva010/agentmesh:0.1.0` | see `docker manifest inspect` | push completed; fresh `docker pull` + 29-path OpenAPI smoke test passed |
 | `apoorva010/agentmesh:latest` | same image as `0.1.0` | push completed; manifest present in the registry |
 
-Docker Hub's API reports both tags present. The image is built with `VERSION=0.1.0`
-and `VCS_REF` set to the exact source commit; `docker inspect` shows the revision.
-It is a single-platform convenience build: no vulnerability scan, signature or
-multi-arch manifest is claimed.
+Docker Hub's API reports both tags present. The published build used
+`VERSION=0.1.0` and `VCS_REF=aaa0e70-dirty`, because the packaging files were
+still uncommitted at push time; `docker inspect` shows that label. It is a
+single-platform convenience build, not a commit-matched artifact: no
+vulnerability scan, signature or multi-arch manifest is claimed. For an image
+tied to a clean commit, build from a checked-out revision and publish it under
+your own namespace with the steps below.
 
 ```bash
 docker pull apoorva010/agentmesh:0.1.0
