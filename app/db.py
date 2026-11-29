@@ -79,7 +79,6 @@ CREATE TABLE IF NOT EXISTS usage_events (
 );
 CREATE INDEX IF NOT EXISTS idx_usage_events_created ON usage_events (created_at);
 CREATE INDEX IF NOT EXISTS idx_usage_events_agent ON usage_events (agent_id);
-CREATE INDEX IF NOT EXISTS idx_usage_events_key ON usage_events (key_id);
 CREATE INDEX IF NOT EXISTS idx_trace_steps_run ON trace_steps (run_id);
 
 -- Short-lived reservations close the check/spend race for hard-limit budgets.
@@ -92,7 +91,6 @@ CREATE TABLE IF NOT EXISTS budget_reservations (
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS idx_budget_reservations_agent ON budget_reservations (agent_id);
-CREATE INDEX IF NOT EXISTS idx_budget_reservations_key ON budget_reservations (key_id);
 CREATE INDEX IF NOT EXISTS idx_budget_reservations_created ON budget_reservations (created_at);
 
 CREATE TABLE IF NOT EXISTS mcp_servers (
@@ -168,6 +166,16 @@ class Database:
             )
             await conn.execute(
                 "ALTER TABLE budget_reservations ADD COLUMN IF NOT EXISTS key_id BIGINT"
+            )
+            # These indexes must be created after the ALTERs above: on a legacy
+            # database SCHEMA's CREATE TABLE IF NOT EXISTS is a no-op, so an
+            # index on key_id inside SCHEMA would fail with UndefinedColumn.
+            await conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_usage_events_key ON usage_events (key_id)"
+            )
+            await conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_budget_reservations_key"
+                " ON budget_reservations (key_id)"
             )
         await self.expire_stale_reservations()
 

@@ -250,3 +250,55 @@ async def test_key_budget_verdict_identifies_exhausted_scope(key_db) -> None:
     unaffected = await guard.evaluate(agent_id, key_id=second)
     assert unaffected.status != "blocked"
     assert unaffected.scope == "agent"
+
+
+async def test_init_migrates_legacy_schema_without_key_columns() -> None:
+    """A deployed DB created before per-key budgets must boot without manual DDL."""
+    assert DSN is not None
+    database = Database(DSN, min_size=1, max_size=2)
+    await database.init()
+    assert database.pool is not None
+    async with database.pool.acquire() as conn:
+        await conn.execute("ALTER TABLE usage_events DROP COLUMN IF EXISTS key_id CASCADE")
+        await conn.execute(
+            "ALTER TABLE budget_reservations DROP COLUMN IF EXISTS key_id CASCADE"
+        )
+        await conn.execute(
+            "ALTER TABLE virtual_keys DROP COLUMN IF EXISTS monthly_budget_inr CASCADE"
+        )
+        await conn.execute(
+            "ALTER TABLE virtual_keys DROP COLUMN IF EXISTS hard_limit CASCADE"
+        )
+    await database.close()
+
+    migrated = Database(DSN, min_size=1, max_size=2)
+    try:
+        await migrated.init()
+        assert migrated.pool is not None
+        async with migrated.pool.acquire() as conn:
+            usage_columns = {
+                row["column_name"]
+                for row in await conn.fetch(
+                    "SELECT column_name FROM information_schema.columns"
+                    " WHERE table_name = 'usage_events'"
+                )
+            }
+            key_columns = {
+                row["column_name"]
+                for row in await conn.fetch(
+                    "SELECT column_name FROM information_schema.columns"
+                    " WHERE table_name = 'virtual_keys'"
+                )
+            }
+            indexes = {
+                row["indexname"]
+                for row in await conn.fetch(
+                    "SELECT indexname FROM pg_indexes WHERE indexname IN"
+                    " ('idx_usage_events_key', 'idx_budget_reservations_key')"
+                )
+            }
+        assert {"key_id", "pii_redactions", "schema_requested", "schema_passed"} <= usage_columns
+        assert {"monthly_budget_inr", "hard_limit"} <= key_columns
+        assert indexes == {"idx_usage_events_key", "idx_budget_reservations_key"}
+    finally:
+        await migrated.close()

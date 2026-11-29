@@ -14,11 +14,14 @@ Baseline measured locally on `main` (2026-11-29), Python 3.11.5:
 
 Final working tree before delivery (same machine):
 
-- `pytest` without a test DB URL → **175 passed, 9 skipped**
-- `AGENTMESH_TEST_DATABASE_URL=<disposable postgres> pytest` → **184 passed**
-- Whole-package coverage with Postgres → **78%** (2,216 statements, 478 missed)
+- `pytest` without a test DB URL → **175 passed, 10 skipped**
+- `AGENTMESH_TEST_DATABASE_URL=<disposable postgres> pytest` → **185 passed**
+- Whole-package coverage with Postgres → **78%** (2,218 statements, 478 missed)
 - CI sets `AGENTMESH_TEST_DATABASE_URL` from its Postgres service and gates at
   **70%** with headroom for CI variance.
+- A legacy-schema rehearsal test drops the new key-budget columns from a
+  disposable Postgres database and re-runs `Database.init()`; it passes, so
+  existing deployments upgrade on boot without manual DDL.
 
 The README previously published 71%. That number was neither the configured
 nor the full-package figure. `pyproject.toml` now measures the whole package.

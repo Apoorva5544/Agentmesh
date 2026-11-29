@@ -273,11 +273,14 @@ AGENTMESH_TEST_DATABASE_URL=postgresql://agentmesh:agentmesh@localhost:55432/age
 # Run chaos tests
 bash scripts/chaos_test.sh
 
+# The DB suite also rehearses upgrading a legacy schema (drops the new key_id
+# columns and re-runs Database.init()) so existing deployments boot cleanly.
+
 # Run load benchmarks
 locust -f benchmarks/locustfile.py --host http://localhost:8000
 ```
 
-**Coverage:** 78% of the whole `app` package with Postgres | **Tests:** 184 with Postgres (175 passed / 9 skipped without it) | **CI gate:** 70% | **CI/CD:** GitHub Actions with live e2e
+**Coverage:** 78% of the whole `app` package with Postgres | **Tests:** 185 with Postgres (175 passed / 10 skipped without it) | **CI gate:** 70% | **CI/CD:** GitHub Actions with live e2e
 
 See [`docs/CLAIM_AUDIT.md`](docs/CLAIM_AUDIT.md) for what these numbers measure.
 
@@ -321,7 +324,7 @@ Agentmesh/
 │   ├── demo.sh
 │   └── live_test.sh
 ├── docs/CLAIM_AUDIT.md      # claim → code → test evidence
-├── tests/                   # 184 tests with Postgres; see claim audit
+├── tests/                   # 185 tests with Postgres; see claim audit
 ├── docker-compose.yml
 ├── Dockerfile
 └── README.md
