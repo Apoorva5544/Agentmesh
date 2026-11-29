@@ -9,7 +9,11 @@ router = APIRouter(prefix="/v1/admin", tags=["admin"])
 @router.post("/keys", response_model=KeyCreateResponse)
 async def create_key(payload: KeyCreateRequest, request: Request) -> KeyCreateResponse:
     await container.auth.require_admin(request)
-    return KeyCreateResponse(**await container.auth.issue_key(payload.name))
+    return KeyCreateResponse(
+        **await container.auth.issue_key(
+            payload.name, payload.monthly_budget_inr, payload.hard_limit
+        )
+    )
 
 
 @router.get("/keys")

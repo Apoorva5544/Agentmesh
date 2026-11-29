@@ -74,3 +74,6 @@ class ModelRouter:
 
     def provider_for_model(self, model: str) -> str:
         return self._provider_for_model(model)
+
+    def default_model_for(self, provider: str) -> str:
+        return self._default_model_for_provider(provider)

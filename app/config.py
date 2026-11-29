@@ -12,6 +12,13 @@ class Settings(BaseSettings):
     redis_url: str = "redis://localhost:6379/0"
     cache_similarity_threshold: float = Field(default=0.88, ge=0.0, le=1.0)
     cache_ttl_seconds: int = 86_400
+    rate_limit_rpm: int = Field(default=60, ge=1)
+    rate_limit_burst: int | None = None
+    rate_limit_fail_open: bool = True
+    provider_max_attempts: int = Field(default=2, ge=1, le=4)
+    provider_backoff_seconds: float = Field(default=0.1, ge=0.0)
+    breaker_failure_threshold: int = Field(default=3, ge=1)
+    breaker_recovery_seconds: float = Field(default=30.0, ge=1.0)
     prompt_token_budget: int = 1800
     db_pool_min_size: int = Field(default=1, ge=0, le=20)
     db_pool_max_size: int = Field(default=5, ge=1, le=50)
@@ -27,6 +34,7 @@ class Settings(BaseSettings):
 
     admin_api_key: str | None = None
     allow_no_auth: bool = True
+    mcp_allow_private_endpoints: bool = False
 
     seed_demo_data: bool = False
     demo_mode: bool = False

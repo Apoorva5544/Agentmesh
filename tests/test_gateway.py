@@ -8,6 +8,7 @@ from fastapi import HTTPException
 from app.compression import PromptCompressor
 from app.embeddings import HashEmbeddingProvider
 from app.gateway import BudgetBlocked, ChatGateway
+from app.resilience import StreamSelection
 from app.router import ModelRouter
 from app.schemas import ChatCompletionRequest, ChatMessage
 from app.sse import GatewayStreamError
@@ -17,8 +18,11 @@ class FakeBudget:
     def __init__(self, verdict):
         self.verdict = verdict
 
-    async def evaluate(self, agent_id):
+    async def evaluate(self, agent_id, key_id=None):
         return self.verdict
+
+    async def reserve(self, agent_id, estimated_cost_inr, reservation_id, key_id=None):
+        return self.verdict.status != "blocked"
 
 
 class FakeDB:
@@ -34,8 +38,11 @@ class FakeDB:
     async def add_trace_step(self, run_id, step):
         self.steps.append(step)
 
-    async def record_usage(self, event):
+    async def record_usage(self, event, reservation_id=None):
         self.usage.append(event)
+
+    async def release_reservation(self, reservation_id):
+        pass
 
     async def update_run_totals(self, run_id):
         self.totals_updated += 1
@@ -65,11 +72,42 @@ class FakeCache:
         self.hit = hit
         self.stores = []
 
-    async def lookup(self, embedding):
+    async def lookup(self, embedding, scope=None):
         return self.hit
 
     async def store(self, **kwargs):
         self.stores.append(kwargs)
+
+
+class FakeFailover:
+    def __init__(self, providers):
+        self.providers = providers
+
+    async def complete(
+        self, prompt, model, temperature, max_tokens, preferred, allow_fallback=True
+    ):
+        response = await self.providers[preferred].complete(
+            prompt=prompt,
+            model=model,
+            temperature=temperature,
+            max_tokens=max_tokens,
+        )
+        return preferred, response, [], False
+
+    async def stream(
+        self, prompt, model, temperature, max_tokens, preferred, allow_fallback=True
+    ):
+        return StreamSelection(
+            preferred,
+            self.providers[preferred].stream(
+                prompt=prompt,
+                model=model,
+                temperature=temperature,
+                max_tokens=max_tokens,
+            ),
+            [],
+            False,
+        )
 
 
 def _make_container(verdict=None, cache_hit=None):
@@ -88,6 +126,7 @@ def _make_container(verdict=None, cache_hit=None):
         embeddings=HashEmbeddingProvider(dimensions=64),
         providers=providers,
         cache=FakeCache(hit=cache_hit),
+        failover=FakeFailover(providers),
     )
     return container, providers
 
@@ -144,6 +183,24 @@ async def test_complete_cache_hit_skips_provider() -> None:
     assert result["content"] == "cached reply"
     assert providers["ollama"].last_prompt is None
     assert container.db.usage[0]["cache_hit"] is True
+
+
+async def test_nested_pii_is_redacted_before_provider_call() -> None:
+    container, providers = _make_container()
+    payload = _request(
+        '{"customer":{"pan":"ABCDE1234F","aadhaar":"1234 5678 9012"}}',
+        use_cache=False,
+        compress_prompt=False,
+    )
+
+    await ChatGateway(container).complete(payload)
+
+    prompt = providers["ollama"].last_prompt
+    assert "ABCDE1234F" not in prompt
+    assert "1234 5678 9012" not in prompt
+    assert "[REDACTED_PAN]" in prompt
+    assert "[REDACTED_AADHAAR]" in prompt
+    assert container.db.usage[0]["pii_redactions"] >= 2
 
 
 async def test_complete_redacts_pii_before_provider() -> None:

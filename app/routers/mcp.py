@@ -5,7 +5,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
 from app.dependencies import container
-from app.mcp.client import MCPError
+from app.mcp.client import MCPEndpointError, MCPError
 from app.schemas import MCPInvokeRequest, MCPInvokeResponse, MCPServerCreate
 
 router = APIRouter(prefix="/v1/mcp", tags=["mcp"])
@@ -14,7 +14,10 @@ router = APIRouter(prefix="/v1/mcp", tags=["mcp"])
 @router.post("/registry")
 async def register_server(payload: MCPServerCreate, request: Request) -> dict:
     await container.auth.require_admin(request)
-    return await container.mcp.register(payload.model_dump())
+    try:
+        return await container.mcp.register(payload.model_dump())
+    except MCPEndpointError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.get("/registry")

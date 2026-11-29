@@ -4,7 +4,13 @@ import httpx
 from redis.asyncio import Redis
 
 from app.db import Database
-from app.mcp.client import LocalExecutor, MCPClient, MCPError, MCPTimeout
+from app.mcp.client import (
+    LocalExecutor,
+    MCPClient,
+    MCPError,
+    MCPTimeout,
+    validate_mcp_endpoint,
+)
 from app.telemetry import span
 
 
@@ -13,13 +19,15 @@ class RateLimited(MCPError):
 
 
 class MCPRegistry:
-    def __init__(self, db: Database, redis: Redis) -> None:
+    def __init__(self, db: Database, redis: Redis, allow_private_endpoints: bool = False) -> None:
         self.db = db
         self.redis = redis
+        self.allow_private_endpoints = allow_private_endpoints
         self._clients: dict[str, MCPClient | LocalExecutor] = {}
 
     def _client_for(self, row: dict) -> MCPClient | LocalExecutor:
         name = row["name"]
+        validate_mcp_endpoint(row["endpoint"], allow_private=self.allow_private_endpoints)
         cached = self._clients.get(name)
         if cached is not None:
             return cached
@@ -31,6 +39,7 @@ class MCPRegistry:
                 auth_type=row.get("auth_type") or "none",
                 auth_token=row.get("auth_token"),
                 timeout_ms=row.get("timeout_ms") or 15000,
+                allow_private=self.allow_private_endpoints,
             )
         self._clients[name] = client
         return client
@@ -50,6 +59,7 @@ class MCPRegistry:
             raise RateLimited(f"server '{name}' exceeded {rpm} requests/minute")
 
     async def register(self, fields: dict) -> dict:
+        validate_mcp_endpoint(fields["endpoint"], allow_private=self.allow_private_endpoints)
         row = await self.db.upsert_server(
             name=fields["name"],
             endpoint=fields["endpoint"],

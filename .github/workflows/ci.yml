@@ -29,6 +29,7 @@ jobs:
     env:
       DATABASE_URL: postgresql://agentmesh:agentmesh@localhost:5432/agentmesh
       REDIS_URL: redis://localhost:6379/0
+      AGENTMESH_TEST_DATABASE_URL: postgresql://agentmesh:agentmesh@localhost:5432/agentmesh
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -37,8 +38,11 @@ jobs:
           cache: pip
       - name: Install dependencies
         run: pip install -r requirements-dev.txt
+      # Baseline was 59% with whole-package measurement (docs/CLAIM_AUDIT.md).
+      # Contract, MCP, telemetry, streaming and per-key budget tests now measure
+      # 78% locally with Postgres; gate at 70% with headroom for CI variance.
       - name: Run unit tests with coverage
-        run: pytest --cov=app --cov-report=xml --cov-report=term-missing --cov-fail-under=60
+        run: pytest --cov=app --cov-report=xml --cov-report=term-missing --cov-fail-under=70
       - name: Upload coverage to Codecov
         uses: codecov/codecov-action@v4
         with:

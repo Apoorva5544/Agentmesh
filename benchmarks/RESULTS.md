@@ -1,6 +1,32 @@
 # AgentMesh benchmark results
 
-## How to run
+## Current reproducible control-plane matrix (2026-11-29)
+
+Run with `.venv/bin/python benchmarks/matrix.py --iterations 200 --concurrency 50`
+on the development machine (Python 3.11.5, macOS). Raw samples:
+[`results.csv`](results.csv). Method and caveats:
+[`METHODOLOGY.md`](METHODOLOGY.md). This measures gateway overhead with an
+in-process fake provider and fakeredis — not real model throughput.
+
+| Scenario | n | Mean ms | p50 ms | p95 ms |
+|---|---:|---:|---:|---:|
+| `cache_off` | 200 | 1.510 | 0.707 | 0.998 |
+| `cache_miss` | 200 | 0.873 | 0.850 | 0.993 |
+| `cache_hit` | 200 | 1.808 | 1.050 | 3.188 |
+| `provider_failure` | 200 | 1.121 | 0.982 | 1.875 |
+| `concurrent_hit` | 50 | 25.643 | 26.116 | 31.102 |
+
+Interesting result: the single-client `cache_hit` path is **not** faster than a
+cache miss here — hashing, Redis emulation and ledger bookkeeping dominate at
+this scale. The earlier "97% faster" claim remains withdrawn. `concurrent_hit`
+shows the cost of serialised fakeredis access and is not a Redis-server result.
+
+> **Historical section below:** the numbers in the rest of this file are from a
+> local reference run and are labelled "indicative" by the original author. No
+> raw CSV is retained and the 96.4% hit ratio conflicts with the 34% previously
+> published in the README. Do not combine them with the matrix above.
+
+## Historical run: how to run
 
 ```bash
 pip install locust

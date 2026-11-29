@@ -1,7 +1,7 @@
 [project]
-name = "llm-gateway"
+name = "agentmesh"
 version = "0.1.0"
-description = "FastAPI LLM gateway with semantic caching, prompt compression, routing, and usage tracking."
+description = "AgentMesh — LLM gateway and AI agent control plane with OpenAI-compatible routing, semantic caching, guardrails, and usage tracking."
 requires-python = ">=3.11"
 dependencies = [
   "anthropic>=0.34.0",
@@ -28,7 +28,8 @@ dependencies = [
 dev = [
   "pytest>=8.3.0",
   "pytest-asyncio>=0.23.8",
-  "pytest-cov>=5.0.0"
+  "pytest-cov>=5.0.0",
+  "fakeredis[lua]>=2.41.0"
 ]
 
 [tool.pytest.ini_options]
@@ -38,14 +39,8 @@ pythonpath = ["."]
 
 [tool.coverage.run]
 source = ["app"]
-omit = [
-  "app/main.py",
-  "app/routers/*",
-  "app/db.py",
-  "app/adapters/*",
-  "app/telemetry.py",
-  "app/metrics.py"
-]
+# Measure the whole application. Former exclusions hid main, routers, db,
+# adapters, telemetry and metrics; see docs/CLAIM_AUDIT.md.
 
 [tool.coverage.report]
 exclude_also = [

@@ -1,6 +1,11 @@
 import datetime as dt
+import ipaddress
+import socket
+from urllib.parse import urlsplit
 
 import httpx
+
+BUILTIN_LOCAL_ENDPOINT = "builtin://local"
 
 
 class MCPError(Exception):
@@ -9,6 +14,73 @@ class MCPError(Exception):
 
 class MCPTimeout(MCPError):
     pass
+
+
+class MCPEndpointError(MCPError, ValueError):
+    """An MCP endpoint is malformed or points at a disallowed network address."""
+
+
+def validate_mcp_endpoint(endpoint: str, allow_private: bool = False) -> None:
+    """Validate an MCP endpoint before any connection is attempted.
+
+    Only ``builtin://local`` and http(s) URLs with a resolvable public address
+    are accepted. DNS is resolved at validation time, so this is not a defence
+    against DNS rebinding between validation and connection; callers needing
+    that guarantee must pin the validated address at connect time.
+    """
+    if not isinstance(endpoint, str) or not endpoint.strip():
+        raise MCPEndpointError("MCP endpoint must be a non-empty string")
+    endpoint = endpoint.strip()
+    if any(ord(char) < 0x20 or ord(char) == 0x7F for char in endpoint):
+        raise MCPEndpointError("MCP endpoint must not contain control characters")
+    if endpoint == BUILTIN_LOCAL_ENDPOINT:
+        return
+
+    try:
+        parsed = urlsplit(endpoint)
+        scheme = parsed.scheme.lower()
+        if scheme not in ("http", "https"):
+            raise MCPEndpointError(f"unsupported MCP endpoint scheme: {scheme or 'none'}")
+        if parsed.username is not None or parsed.password is not None:
+            raise MCPEndpointError("MCP endpoint must not contain userinfo")
+        host = parsed.hostname
+        port = parsed.port or (443 if scheme == "https" else 80)
+    except ValueError as exc:
+        if isinstance(exc, MCPEndpointError):
+            raise
+        raise MCPEndpointError(f"invalid MCP endpoint: {exc}") from exc
+
+    if not host:
+        raise MCPEndpointError("MCP endpoint must include a hostname")
+
+    try:
+        addresses = socket.getaddrinfo(host, port)
+    except (OSError, UnicodeError) as exc:
+        raise MCPEndpointError(f"could not resolve MCP endpoint host '{host}': {exc}") from exc
+    if not addresses:
+        raise MCPEndpointError(f"MCP endpoint host '{host}' did not resolve to any address")
+
+    for info in addresses:
+        address = info[4][0]
+        try:
+            ip = ipaddress.ip_address(address)
+        except ValueError as exc:
+            raise MCPEndpointError(f"MCP endpoint resolved to an invalid address: {address}") from exc
+        mapped = ip.ipv4_mapped if isinstance(ip, ipaddress.IPv6Address) else None
+        if allow_private:
+            continue
+        candidates = (ip, mapped) if mapped is not None else (ip,)
+        if any(
+            candidate.is_loopback
+            or candidate.is_private
+            or candidate.is_link_local
+            or candidate.is_reserved
+            or candidate.is_multicast
+            or candidate.is_unspecified
+            or getattr(candidate, "is_site_local", False)
+            for candidate in candidates
+        ):
+            raise MCPEndpointError(f"MCP endpoint resolves to a disallowed address: {address}")
 
 
 class MCPClient:
@@ -24,7 +96,9 @@ class MCPClient:
         auth_type: str = "none",
         auth_token: str | None = None,
         timeout_ms: int = 15000,
+        allow_private: bool = False,
     ) -> None:
+        validate_mcp_endpoint(endpoint, allow_private=allow_private)
         self.endpoint = endpoint
         self.timeout = timeout_ms / 1000
         headers = {

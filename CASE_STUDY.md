@@ -1,4 +1,9 @@
-# AgentMesh case study
+# AgentMesh example scenario
+
+> **Hypothetical scenario.** "Acme Insurance" is not a customer. The figures
+> below are illustrative examples of the kinds of outcomes the design targets;
+> they are not measured results and must not be presented as customer evidence.
+> See `docs/CLAIM_AUDIT.md` for the verified status of each capability.
 
 ## Acme Insurance — stop sprawl, start observability
 

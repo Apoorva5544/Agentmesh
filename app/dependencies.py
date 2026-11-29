@@ -13,6 +13,8 @@ from app.config import Settings, get_settings
 from app.db import Database
 from app.embeddings import HashEmbeddingProvider
 from app.mcp.registry import MCPRegistry
+from app.ratelimit import TokenBucketLimiter
+from app.resilience import CircuitBreaker, ProviderFailover
 from app.router import ModelRouter
 
 
@@ -39,7 +41,15 @@ class Container:
         )
         self.auth = AuthService(self.db, settings)
         self.budgets = CostGuard(self.db)
-        self.mcp = MCPRegistry(self.db, self.redis)
+        self.mcp = MCPRegistry(
+            self.db, self.redis, allow_private_endpoints=settings.mcp_allow_private_endpoints
+        )
+        self.limiter = TokenBucketLimiter(
+            self.redis,
+            requests_per_minute=settings.rate_limit_rpm,
+            burst=settings.rate_limit_burst,
+            fail_open=settings.rate_limit_fail_open,
+        )
         self.providers: dict[str, LLMProvider] = {
             "openai": OpenAIProvider(settings.openai_api_key),
             "anthropic": AnthropicProvider(settings.anthropic_api_key),
@@ -50,6 +60,19 @@ class Container:
             ),
             "ollama": OllamaProvider(settings.ollama_base_url),
         }
+        self.breakers = {
+            name: CircuitBreaker(
+                failure_threshold=settings.breaker_failure_threshold,
+                recovery_seconds=settings.breaker_recovery_seconds,
+            )
+            for name in self.providers
+        }
+        self.failover = ProviderFailover(
+            self.providers,
+            self.breakers,
+            max_attempts=settings.provider_max_attempts,
+            backoff_seconds=settings.provider_backoff_seconds,
+        )
 
     async def startup(self) -> None:
         await self.db.init()

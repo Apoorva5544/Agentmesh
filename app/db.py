@@ -2,12 +2,19 @@ import datetime as dt
 
 import asyncpg
 
+# A gateway process can die between reserve_budget() and record_usage().
+# Reservations older than this are reclaimable; without a sweep they would
+# permanently consume a hard-limit agent's monthly budget.
+RESERVATION_TTL_SECONDS = 300
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS virtual_keys (
     id BIGSERIAL PRIMARY KEY,
     name TEXT NOT NULL,
     key_prefix TEXT NOT NULL,
     key_hash TEXT NOT NULL UNIQUE,
+    monthly_budget_inr DOUBLE PRECISION NOT NULL DEFAULT 0,
+    hard_limit BOOLEAN NOT NULL DEFAULT FALSE,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
@@ -58,6 +65,7 @@ CREATE TABLE IF NOT EXISTS usage_events (
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     run_id TEXT,
     agent_id TEXT NOT NULL DEFAULT 'default',
+    key_id BIGINT,
     provider TEXT NOT NULL,
     model TEXT NOT NULL,
     route TEXT NOT NULL,
@@ -71,7 +79,21 @@ CREATE TABLE IF NOT EXISTS usage_events (
 );
 CREATE INDEX IF NOT EXISTS idx_usage_events_created ON usage_events (created_at);
 CREATE INDEX IF NOT EXISTS idx_usage_events_agent ON usage_events (agent_id);
+CREATE INDEX IF NOT EXISTS idx_usage_events_key ON usage_events (key_id);
 CREATE INDEX IF NOT EXISTS idx_trace_steps_run ON trace_steps (run_id);
+
+-- Short-lived reservations close the check/spend race for hard-limit budgets.
+-- They are released in the same transaction as the final usage event.
+CREATE TABLE IF NOT EXISTS budget_reservations (
+    id TEXT PRIMARY KEY,
+    agent_id TEXT NOT NULL DEFAULT 'default',
+    key_id BIGINT,
+    amount_inr DOUBLE PRECISION NOT NULL DEFAULT 0,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_budget_reservations_agent ON budget_reservations (agent_id);
+CREATE INDEX IF NOT EXISTS idx_budget_reservations_key ON budget_reservations (key_id);
+CREATE INDEX IF NOT EXISTS idx_budget_reservations_created ON budget_reservations (created_at);
 
 CREATE TABLE IF NOT EXISTS mcp_servers (
     name TEXT PRIMARY KEY,
@@ -132,6 +154,22 @@ class Database:
             await conn.execute(
                 "ALTER TABLE usage_events ADD COLUMN IF NOT EXISTS schema_passed BOOLEAN DEFAULT NULL"
             )
+            # Migrations for databases created before per-key budgets existed.
+            await conn.execute(
+                "ALTER TABLE virtual_keys ADD COLUMN IF NOT EXISTS"
+                " monthly_budget_inr DOUBLE PRECISION NOT NULL DEFAULT 0"
+            )
+            await conn.execute(
+                "ALTER TABLE virtual_keys ADD COLUMN IF NOT EXISTS"
+                " hard_limit BOOLEAN NOT NULL DEFAULT FALSE"
+            )
+            await conn.execute(
+                "ALTER TABLE usage_events ADD COLUMN IF NOT EXISTS key_id BIGINT"
+            )
+            await conn.execute(
+                "ALTER TABLE budget_reservations ADD COLUMN IF NOT EXISTS key_id BIGINT"
+            )
+        await self.expire_stale_reservations()
 
     async def close(self) -> None:
         if self.pool is not None:
@@ -151,28 +189,48 @@ class Database:
             return False
 
     # ------------------------------------------------------------------ keys
-    async def create_key(self, name: str, key_prefix: str, key_hash: str) -> asyncpg.Record:
+    async def create_key(
+        self,
+        name: str,
+        key_prefix: str,
+        key_hash: str,
+        monthly_budget_inr: float = 0.0,
+        hard_limit: bool = False,
+    ) -> asyncpg.Record:
         async with self.pool.acquire() as conn:
             return await conn.fetchrow(
-                "INSERT INTO virtual_keys (name, key_prefix, key_hash) VALUES ($1, $2, $3)"
-                " RETURNING id, name, key_prefix, created_at",
+                "INSERT INTO virtual_keys"
+                " (name, key_prefix, key_hash, monthly_budget_inr, hard_limit)"
+                " VALUES ($1, $2, $3, $4, $5)"
+                " RETURNING id, name, key_prefix, monthly_budget_inr, hard_limit, created_at",
                 name,
                 key_prefix,
                 key_hash,
+                monthly_budget_inr,
+                hard_limit,
             )
 
     async def get_key(self, key_prefix: str, key_hash: str) -> asyncpg.Record | None:
         async with self.pool.acquire() as conn:
             return await conn.fetchrow(
-                "SELECT id, name, key_prefix FROM virtual_keys WHERE key_prefix = $1 AND key_hash = $2",
+                "SELECT id, name, key_prefix, monthly_budget_inr, hard_limit"
+                " FROM virtual_keys WHERE key_prefix = $1 AND key_hash = $2",
                 key_prefix,
                 key_hash,
+            )
+
+    async def get_key_budget(self, key_id: int) -> asyncpg.Record | None:
+        async with self.pool.acquire() as conn:
+            return await conn.fetchrow(
+                "SELECT id, monthly_budget_inr, hard_limit FROM virtual_keys WHERE id = $1",
+                key_id,
             )
 
     async def list_keys(self) -> list[asyncpg.Record]:
         async with self.pool.acquire() as conn:
             return await conn.fetch(
-                "SELECT id, name, key_prefix, created_at FROM virtual_keys ORDER BY id"
+                "SELECT id, name, key_prefix, monthly_budget_inr, hard_limit, created_at"
+                " FROM virtual_keys ORDER BY id"
             )
 
     # ---------------------------------------------------------------- agents
@@ -327,8 +385,14 @@ class Database:
             )
 
     # ----------------------------------------------------------------- usage
-    async def record_usage(self, event: dict, created_at: dt.datetime | None = None) -> None:
+    async def record_usage(
+        self,
+        event: dict,
+        created_at: dt.datetime | None = None,
+        reservation_id: str | None = None,
+    ) -> None:
         async with self.pool.acquire() as conn:
+          async with conn.transaction():
             if created_at is None:
                 await conn.execute(
                     """
@@ -336,33 +400,7 @@ class Database:
                         run_id, agent_id, provider, model, route, cache_hit,
                         prompt_tokens, compressed_prompt_tokens, completion_tokens,
                         tokens_saved, estimated_cost_inr, estimated_cost_saved_inr,
-                        pii_redactions, schema_requested, schema_passed
-                    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
-                    """,
-                    event.get("run_id"),
-                    event.get("agent_id", "default"),
-                    event["provider"],
-                    event["model"],
-                    event["route"],
-                    bool(event.get("cache_hit", False)),
-                    event.get("prompt_tokens", 0),
-                    event.get("compressed_prompt_tokens", 0),
-                    event.get("completion_tokens", 0),
-                    event.get("tokens_saved", 0),
-                    event.get("estimated_cost_inr", 0.0),
-                    event.get("estimated_cost_saved_inr", 0.0),
-                    event.get("pii_redactions", 0),
-                    bool(event.get("schema_requested", False)),
-                    event.get("schema_passed"),
-                )
-            else:
-                await conn.execute(
-                    """
-                    INSERT INTO usage_events (
-                        run_id, agent_id, provider, model, route, cache_hit,
-                        prompt_tokens, compressed_prompt_tokens, completion_tokens,
-                        tokens_saved, estimated_cost_inr, estimated_cost_saved_inr,
-                        pii_redactions, schema_requested, schema_passed, created_at
+                        pii_redactions, schema_requested, schema_passed, key_id
                     ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
                     """,
                     event.get("run_id"),
@@ -380,18 +418,163 @@ class Database:
                     event.get("pii_redactions", 0),
                     bool(event.get("schema_requested", False)),
                     event.get("schema_passed"),
+                    event.get("key_id"),
+                )
+            else:
+                await conn.execute(
+                    """
+                    INSERT INTO usage_events (
+                        run_id, agent_id, provider, model, route, cache_hit,
+                        prompt_tokens, compressed_prompt_tokens, completion_tokens,
+                        tokens_saved, estimated_cost_inr, estimated_cost_saved_inr,
+                        pii_redactions, schema_requested, schema_passed, key_id, created_at
+                    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+                    """,
+                    event.get("run_id"),
+                    event.get("agent_id", "default"),
+                    event["provider"],
+                    event["model"],
+                    event["route"],
+                    bool(event.get("cache_hit", False)),
+                    event.get("prompt_tokens", 0),
+                    event.get("compressed_prompt_tokens", 0),
+                    event.get("completion_tokens", 0),
+                    event.get("tokens_saved", 0),
+                    event.get("estimated_cost_inr", 0.0),
+                    event.get("estimated_cost_saved_inr", 0.0),
+                    event.get("pii_redactions", 0),
+                    bool(event.get("schema_requested", False)),
+                    event.get("schema_passed"),
+                    event.get("key_id"),
                     created_at,
                 )
+            if reservation_id is not None:
+                await conn.execute(
+                    "DELETE FROM budget_reservations WHERE id = $1", reservation_id
+                )
 
-    async def monthly_spend_inr(self, agent_id: str) -> float:
-        start = dt.datetime.now(dt.UTC).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    async def expire_stale_reservations(self) -> int:
+        """Delete reservations abandoned by crashed workers. Returns the count."""
+        assert self.pool is not None, "database not initialised"
         async with self.pool.acquire() as conn:
-            value = await conn.fetchval(
-                "SELECT COALESCE(SUM(estimated_cost_inr), 0)::float8 FROM usage_events"
-                " WHERE agent_id = $1 AND created_at >= $2",
-                agent_id,
-                start,
+            result = await conn.execute(
+                "DELETE FROM budget_reservations WHERE created_at < now() - ($1 * interval '1 second')",
+                RESERVATION_TTL_SECONDS,
             )
+        return int(result.split()[-1]) if result.startswith("DELETE ") else 0
+
+    async def reserve_budget(
+        self,
+        agent_id: str,
+        amount_inr: float,
+        reservation_id: str,
+        key_id: int | None = None,
+    ) -> bool | None:
+        """Atomically reserve estimated spend for an agent and/or virtual key.
+
+        Returns False when any enforced hard limit would be exceeded, None
+        when neither scope enforces a hard limit, and True on reservation.
+        The scoped rows are locked for the transaction so two concurrent
+        requests cannot both spend the last available rupee.
+        """
+        start = dt.datetime.now(dt.UTC).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+        enforced = False
+        async with self.pool.acquire() as conn:
+          async with conn.transaction():
+            # Reclaim abandoned reservations before evaluating headroom.
+            await conn.execute(
+                "DELETE FROM budget_reservations"
+                " WHERE created_at < now() - ($1 * interval '1 second')",
+                RESERVATION_TTL_SECONDS,
+            )
+            # Lock the key before the agent in every request to avoid deadlocks
+            # when both scopes are hard-limited.
+            if key_id is not None:
+                key_row = await conn.fetchrow(
+                    "SELECT monthly_budget_inr, hard_limit FROM virtual_keys"
+                    " WHERE id = $1 FOR UPDATE",
+                    key_id,
+                )
+                if (
+                    key_row is not None
+                    and key_row["hard_limit"]
+                    and float(key_row["monthly_budget_inr"]) > 0
+                ):
+                    enforced = True
+                    key_budget = float(key_row["monthly_budget_inr"])
+                    key_spend = float(await conn.fetchval(
+                        "SELECT COALESCE(SUM(estimated_cost_inr), 0)::float8 FROM usage_events"
+                        " WHERE key_id = $1 AND created_at >= $2",
+                        key_id,
+                        start,
+                    ))
+                    key_pending = float(await conn.fetchval(
+                        "SELECT COALESCE(SUM(amount_inr), 0)::float8 FROM budget_reservations"
+                        " WHERE key_id = $1",
+                        key_id,
+                    ))
+                    if key_spend + key_pending + amount_inr > key_budget:
+                        return False
+            agent_row = await conn.fetchrow(
+                "SELECT monthly_budget_inr, hard_limit FROM agents WHERE agent_id = $1 FOR UPDATE",
+                agent_id,
+            )
+            if (
+                agent_row is not None
+                and agent_row["hard_limit"]
+                and float(agent_row["monthly_budget_inr"]) > 0
+            ):
+                enforced = True
+                spend = float(await conn.fetchval(
+                    "SELECT COALESCE(SUM(estimated_cost_inr), 0)::float8 FROM usage_events"
+                    " WHERE agent_id = $1 AND created_at >= $2",
+                    agent_id,
+                    start,
+                ))
+                pending = float(await conn.fetchval(
+                    "SELECT COALESCE(SUM(amount_inr), 0)::float8 FROM budget_reservations"
+                    " WHERE agent_id = $1",
+                    agent_id,
+                ))
+                if spend + pending + amount_inr > float(agent_row["monthly_budget_inr"]):
+                    return False
+            if not enforced:
+                return None
+            await conn.execute(
+                "INSERT INTO budget_reservations (id, agent_id, key_id, amount_inr)"
+                " VALUES ($1, $2, $3, $4)",
+                reservation_id,
+                agent_id,
+                key_id,
+                amount_inr,
+            )
+            return True
+
+    async def release_reservation(self, reservation_id: str) -> None:
+        async with self.pool.acquire() as conn:
+            await conn.execute(
+                "DELETE FROM budget_reservations WHERE id = $1", reservation_id
+            )
+
+    async def monthly_spend_inr(
+        self, agent_id: str | None = None, key_id: int | None = None
+    ) -> float:
+        """Month-to-date spend for an agent, a virtual key, or both."""
+        start = dt.datetime.now(dt.UTC).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+        clauses = ["created_at >= $1"]
+        params: list = [start]
+        if agent_id is not None:
+            params.append(agent_id)
+            clauses.append(f"agent_id = ${len(params)}")
+        if key_id is not None:
+            params.append(key_id)
+            clauses.append(f"key_id = ${len(params)}")
+        query = (
+            "SELECT COALESCE(SUM(estimated_cost_inr), 0)::float8 FROM usage_events WHERE "
+            + " AND ".join(clauses)
+        )
+        async with self.pool.acquire() as conn:
+            value = await conn.fetchval(query, *params)
         return float(value)
 
     async def summary(self) -> dict:

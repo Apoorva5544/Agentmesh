@@ -51,9 +51,85 @@ class ChatCompletionResponse(BaseModel):
     estimated_cost_saved_inr: float
 
 
+# ------------------------------------------------------------ OpenAI compatibility
+class ModelCard(BaseModel):
+    id: str
+    object: Literal["model"] = "model"
+    owned_by: str
+
+
+class ModelListResponse(BaseModel):
+    object: Literal["list"] = "list"
+    data: list[ModelCard]
+
+
+class EmbeddingRequest(BaseModel):
+    model: str
+    input: str | list[str]
+
+
+class EmbeddingData(BaseModel):
+    object: Literal["embedding"] = "embedding"
+    index: int
+    embedding: list[float]
+
+
+class EmbeddingUsage(BaseModel):
+    prompt_tokens: int
+    total_tokens: int
+
+
+class EmbeddingResponse(BaseModel):
+    object: Literal["list"] = "list"
+    model: str
+    data: list[EmbeddingData]
+    usage: EmbeddingUsage
+
+
+# ---------------------------------------------------------- Anthropic compatibility
+class AnthropicTextBlock(BaseModel):
+    type: Literal["text"] = "text"
+    text: str
+
+
+class AnthropicMessage(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str | list[AnthropicTextBlock]
+
+
+class AnthropicMessagesRequest(BaseModel):
+    model: str
+    messages: list[AnthropicMessage] = Field(min_length=1)
+    max_tokens: int = Field(ge=1, le=8192)
+    system: str | None = None
+    stream: bool = False
+
+
+class AnthropicTextContent(BaseModel):
+    type: Literal["text"] = "text"
+    text: str
+
+
+class AnthropicUsage(BaseModel):
+    input_tokens: int
+    output_tokens: int
+
+
+class AnthropicMessagesResponse(BaseModel):
+    id: str
+    type: Literal["message"] = "message"
+    role: Literal["assistant"] = "assistant"
+    content: list[AnthropicTextContent]
+    model: str
+    stop_reason: Literal["end_turn"] = "end_turn"
+    usage: AnthropicUsage
+
+
 # ------------------------------------------------------------------ virtual keys
 class KeyCreateRequest(BaseModel):
     name: str = Field(min_length=1, max_length=80)
+    monthly_budget_inr: float = Field(default=0, ge=0.0)
+    hard_limit: bool = False
 
 
 class KeyCreateResponse(BaseModel):
@@ -61,6 +137,8 @@ class KeyCreateResponse(BaseModel):
     name: str
     key: str
     key_prefix: str
+    monthly_budget_inr: float = 0.0
+    hard_limit: bool = False
 
 
 # --------------------------------------------------------------------- agents
