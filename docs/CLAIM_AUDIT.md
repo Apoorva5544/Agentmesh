@@ -29,6 +29,9 @@ Final working tree before delivery (same machine):
   `/v1/mcp/health` also returned HTTP 200 **without** an Authorization header.
   These are read-only checks: no provider-backed chat call was made, and the
   deployed commit cannot be determined from outside the service.
+- Docker distribution checked on 2026-11-29:
+  `docker build --build-arg VERSION=test --build-arg VCS_REF=$(git rev-parse --short HEAD) -t agentmesh:test .` completed. The image runs as UID 999 (`appuser`), contains no `.env`, ships `app/templates` and `app/static`, and reports 29 OpenAPI paths. `docker compose up -d postgres redis api` booted the gateway; `GET http://localhost:8000/health` returned `{"status":"ok","database":"ok"}` and `docker inspect` reported `State.Health.Status=healthy`.
+- Registry push checked on 2026-11-29: rebuilt from the committed tree with `VERSION=0.1.0` and `VCS_REF` set to that commit's SHA; `docker push apoorva010/agentmesh:0.1.0` and `docker push apoorva010/agentmesh:latest` both completed. Docker Hub's tags endpoint lists both tags, a fresh `docker pull` + OpenAPI smoke test passed (29 paths), and the image's `org.opencontainers.image.revision` label matches repository HEAD. No scan or signature was performed.
 
 The README previously published 71%. That number was neither the configured
 nor the full-package figure. `pyproject.toml` now measures the whole package.
@@ -61,6 +64,7 @@ nor the full-package figure. `pyproject.toml` now measures the whole package.
 | Acme Insurance case study | `CASE_STUDY.md` | no customer, permission or evidence | **hypothetical scenario** (labelled as such) |
 | Public live demo | README lists `https://agentmesh-ykug.onrender.com/` | HTTPS 200 checks of `/health`, `/v1/models`, `/metrics`, `/dashboard`, `/docs`, `/openapi.json`, `/demo/status`, `/v1/mcp/health` on 2026-11-29 | implemented for reachability and read-only endpoints; unauthenticated and shared, provider-backed calls / deployed commit not verified |
 | Python SDK and live-demo example | `sdk/agentmesh/client.py`, `scripts/demo_live.py` | `python -m compileall` clean; payloads matched against `app/schemas.py` and routes; no automated SDK test | partial — request shapes aligned, script not executed against a provider |
+| Open-source Docker distribution | `Dockerfile`, `.dockerignore`, `LICENSE`, `.github/workflows/docker.yml`, `docs/DOCKER.md` | local `docker build`, import/OpenAPI smoke test, Compose boot + `/health` + `healthy` healthcheck, push + fresh pull + Docker Hub tag listing on 2026-11-29 | implemented: `apoorva010/agentmesh:0.1.0` / `:latest` published and verified; no scan/signature claim |
 
 ## Improvement plan
 
@@ -80,8 +84,15 @@ nor the full-package figure. `pyproject.toml` now measures the whole package.
 7. ✅ Restored a public demo and verified its read-only endpoints over HTTPS;
    README now documents the observed responses and the fact that the demo is
    unauthenticated.
+8. ✅ Added an MIT `LICENSE`, a non-root image with OCI labels and a `/health`
+   healthcheck, a build-only-by-default Docker workflow, and docs for
+   publishing under the user's own Docker Hub namespace. Published and
+   pull-verified `apoorva010/agentmesh:0.1.0` / `:latest` with the account
+   owner's token.
 
 External blockers (not code claims): live-provider tests need API keys or a
 running Ollama instance; provider credentials and the deployed git commit on the
 demo host cannot be verified externally; the case study needs a real customer's
-permission and evidence.
+permission and evidence. GitHub Actions publishing still needs the account owner
+to add registry secrets to the repository; the initial push was made manually
+with the owner's token, which is not stored in any repo file.

@@ -39,7 +39,7 @@ in the image).
 
 ## 3. Push this repo to GitHub
 
-See `README`/repo state — the directory is already a git repo with two commits.
+The directory is already a git repository; push it to your own GitHub account.
 
 ## 4. Koyeb web service (10 min)
 
@@ -115,3 +115,15 @@ docker compose exec ollama ollama pull qwen2:7b
 brew install cloudflared
 cloudflared tunnel --url http://localhost:8000   # prints a public https URL
 ```
+
+## Build and publish your own Docker image
+
+The same root `Dockerfile` used by Koyeb can be built locally and pushed to any
+registry you control. It runs as a non-root user, includes a `/health` health
+check, and bakes in no credentials. A convenience image is published as
+`apoorva010/agentmesh:0.1.0` / `:latest` (pull-verified 2026-11-29); for
+production, prefer building from your own fork so image provenance matches your
+code. The optional GitHub Actions workflow pushes only when you add your own
+`DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` secrets. See
+[`docs/DOCKER.md`](docs/DOCKER.md) for build commands, Compose/standalone
+runtime examples, tag rules and verification steps.

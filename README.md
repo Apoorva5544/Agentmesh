@@ -19,6 +19,7 @@ finished feature.
 - [HTTP API](#http-api)
 - [Python SDK](#python-sdk)
 - [Quick start](#quick-start)
+- [Docker and distribution](#docker-and-distribution)
 - [Configuration](#configuration)
 - [Error semantics](#error-semantics)
 - [Testing and CI](#testing-and-ci)
@@ -77,6 +78,7 @@ Notes you should read before using it:
 | Agent runs with costed traces, dashboard, OTel spans | implemented and tested |
 | Four providers (OpenAI, Anthropic, Sarvam, Ollama) | code present; **not** live-verified (needs keys/Ollama) |
 | Public demo | live and verified as listed above |
+| Docker image | published and pull-verified as `apoorva010/agentmesh:0.1.0` / `:latest` (2026-11-29) |
 | Performance headlines ("97% faster", "11,842 requests, 0 failures") | withdrawn — see [`benchmarks/RESULTS.md`](benchmarks/RESULTS.md) |
 | Acme Insurance case study | hypothetical scenario, not a real customer |
 
@@ -424,6 +426,45 @@ in `.env.example` is documentation only; the application does not read it.
 
 ---
 
+## Docker and distribution
+
+The root `Dockerfile` is MIT-licensed and designed for forks to build and
+publish themselves. It uses `python:3.12-slim`, runs as a non-root `appuser`,
+ships the dashboard templates/static files, exposes `8000`, and has a
+`/health`-based `HEALTHCHECK`. No credentials are baked into the image.
+
+```bash
+docker build -t agentmesh:local .
+docker compose --profile local-llm up -d   # gateway + Postgres + Redis + Ollama
+curl -fsS http://localhost:8000/health
+```
+
+A published image exists at **`apoorva010/agentmesh`**: both `0.1.0` and `latest`
+were pushed and pull-verified on 2026-11-29. The OCI
+`org.opencontainers.image.revision` label carries the exact source commit the
+image was built from, so the image tag and the repository commit stay in sync.
+
+```bash
+docker pull apoorva010/agentmesh:0.1.0
+```
+
+To publish under your own Docker Hub namespace instead:
+
+```bash
+docker login
+docker tag agentmesh:local <your-user>/agentmesh:0.1.0
+docker push <your-user>/agentmesh:0.1.0
+```
+
+Alternatively, add `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` secrets to your
+fork: `.github/workflows/docker.yml` builds and smoke-tests every pull request,
+and pushes `latest` / tag / commit-SHA images on `main`, `v*` tags and releases.
+Without those secrets it still builds and tests but does not push. Full
+instructions, runtime caveats and tag rules are in
+[`docs/DOCKER.md`](docs/DOCKER.md).
+
+---
+
 ## Configuration
 
 All settings are read by `app/config.py` (Pydantic) from environment variables
@@ -565,7 +606,10 @@ Agentmesh/
 ├── benchmarks/                 # matrix.py, results.csv, docs, locustfile
 ├── tests/                      # 185 tests with Postgres
 ├── docs/CLAIM_AUDIT.md         # claim → code → test evidence
-├── docker-compose.yml / Dockerfile
+├── docs/DOCKER.md              # build, run, publish under your own namespace
+├── docker-compose.yml / Dockerfile / .dockerignore
+├── .github/workflows/          # CI + optional Docker Hub publish
+├── LICENSE                     # MIT
 ├── pyproject.toml / requirements*.txt
 └── README.md
 ```
@@ -592,9 +636,11 @@ Not implemented:
   sampling parameters.
 - Anthropic-style SSE events, `/v1/completions`, or a request-shaping config
   file / management API comparable to LiteLLM's `config.yaml`.
-- Helm charts, Terraform modules, Kubernetes autoscaling, published images, or
-  a Rust gateway. No performance comparison to LiteLLM's published benchmark
-  has been run.
+- Helm charts, Terraform modules, Kubernetes autoscaling, or a Rust gateway.
+  No multi-architecture, scanned or signed image is claimed; the published
+  `apoorva010/agentmesh` build is a single-platform convenience image. Forks can
+  publish their own as described in [`docs/DOCKER.md`](docs/DOCKER.md). No
+  performance comparison to LiteLLM's published benchmark has been run.
 
 Other caveats:
 
@@ -616,4 +662,6 @@ Do not promote a row without a test or reproducible evidence.
 
 ## License
 
-MIT
+MIT — see [`LICENSE`](LICENSE). The copyright line names "AgentMesh
+contributors"; fork authors may replace it with their own attribution while
+retaining the MIT terms.
