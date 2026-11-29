@@ -116,16 +116,22 @@ class AgentMeshClient:
             payload["description"] = description
         return await self._post("/v1/mcp/registry", payload)
 
-    async def create_agent(self, agent_id: str, description: str = "", *,
-                           monthly_budget_inr: float = 0.0, hard_limit_inr: float = 0.0,
-                           notify_email: str | None = None) -> dict:
+    async def create_agent(self, agent_id: str, display_name: str = "", *,
+                           monthly_budget_inr: float = 0.0,
+                           alert_thresholds: list[float] | None = None,
+                           hard_limit: bool = False,
+                           fallback_model: str | None = None) -> dict:
+        """Upsert an agent with the same fields as POST /v1/agents."""
         payload: dict[str, Any] = {
             "agent_id": agent_id,
-            "description": description,
+            "display_name": display_name,
             "monthly_budget_inr": monthly_budget_inr,
-            "hard_limit_inr": hard_limit_inr,
-            "notify_email": notify_email,
+            "hard_limit": hard_limit,
         }
+        if alert_thresholds is not None:
+            payload["alert_thresholds"] = alert_thresholds
+        if fallback_model:
+            payload["fallback_model"] = fallback_model
         return await self._post("/v1/agents", payload)
 
     async def run_agent(self, agent_id: str, actions: list[dict], run_id: str | None = None) -> dict:

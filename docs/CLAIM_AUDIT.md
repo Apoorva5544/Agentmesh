@@ -22,6 +22,13 @@ Final working tree before delivery (same machine):
 - A legacy-schema rehearsal test drops the new key-budget columns from a
   disposable Postgres database and re-runs `Database.init()`; it passes, so
   existing deployments upgrade on boot without manual DDL.
+- Live demo checked on 2026-11-29:
+  `GET https://agentmesh-ykug.onrender.com/health` →
+  `{"status":"ok","database":"ok"}`. `/`, `/dashboard`, `/docs`,
+  `/openapi.json`, `/v1/models`, `/metrics`, `/demo/status` and
+  `/v1/mcp/health` also returned HTTP 200 **without** an Authorization header.
+  These are read-only checks: no provider-backed chat call was made, and the
+  deployed commit cannot be determined from outside the service.
 
 The README previously published 71%. That number was neither the configured
 nor the full-package figure. `pyproject.toml` now measures the whole package.
@@ -52,7 +59,8 @@ nor the full-package figure. `pyproject.toml` now measures the whole package.
 | 97% latency reduction / 63% cost reduction | README only; 2,100 ms direct vs 45 ms cached is not a like-for-like comparison | none | **withdrawn**; the new matrix did not show a single-client cache-hit speedup |
 | 71% coverage | old config excluded `main`, `routers`, `db`, `adapters`, `telemetry`, `metrics` | whole-package measurement is 78% | **withdrawn** |
 | Acme Insurance case study | `CASE_STUDY.md` | no customer, permission or evidence | **hypothetical scenario** (labelled as such) |
-| Public live demo | README listed Render and Fly.io URLs | both returned HTTP 404 on 2026-11-29 | **withdrawn** |
+| Public live demo | README lists `https://agentmesh-ykug.onrender.com/` | HTTPS 200 checks of `/health`, `/v1/models`, `/metrics`, `/dashboard`, `/docs`, `/openapi.json`, `/demo/status`, `/v1/mcp/health` on 2026-11-29 | implemented for reachability and read-only endpoints; unauthenticated and shared, provider-backed calls / deployed commit not verified |
+| Python SDK and live-demo example | `sdk/agentmesh/client.py`, `scripts/demo_live.py` | `python -m compileall` clean; payloads matched against `app/schemas.py` and routes; no automated SDK test | partial — request shapes aligned, script not executed against a provider |
 
 ## Improvement plan
 
@@ -69,7 +77,11 @@ nor the full-package figure. `pyproject.toml` now measures the whole package.
    expiry for processes that die between reserve and release.
 6. ✅ Added per-virtual-key hard budgets with atomic reservations and key-scoped
    402 responses.
+7. ✅ Restored a public demo and verified its read-only endpoints over HTTPS;
+   README now documents the observed responses and the fact that the demo is
+   unauthenticated.
 
 External blockers (not code claims): live-provider tests need API keys or a
-running Ollama instance; a public demo needs a deployment target and
-credentials; the case study needs a real customer's permission and evidence.
+running Ollama instance; provider credentials and the deployed git commit on the
+demo host cannot be verified externally; the case study needs a real customer's
+permission and evidence.

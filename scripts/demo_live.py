@@ -24,8 +24,9 @@ ADMIN_KEY = os.environ["AGENTMESH_ADMIN_KEY"]
 async def main() -> None:
     # Control-plane side: one virtual key gates a "tenant" agent.
     admin = AgentMeshClient(BASE, api_key=ADMIN_KEY)
-    key = await admin._post("/v1/admin/keys", {"name": "demo-robot"})["key"]
-    print(f"virtual key minted: {key['key_prefix']}...")
+    created_key = await admin._post("/v1/admin/keys", {"name": "demo-robot"})
+    key = created_key["key"]
+    print(f"virtual key minted: {created_key['key_prefix']}...")
 
     # Register an MCP server (admin-only) and an agent with a budget.
     await admin.register_server(
@@ -38,7 +39,7 @@ async def main() -> None:
         "support_bot",
         "support automation demo",
         monthly_budget_inr=500,
-        hard_limit_inr=600,
+        hard_limit=True,
     )
 
     # Tenant side: a real agent workflow through the gateway.
@@ -52,10 +53,10 @@ async def main() -> None:
         print(f"           {reply['content']}\n")
 
         lookup = await run.invoke_tool("local_tools", "echo", {"text": "order 10042 status: delivered"})
-        print(f"MCP step  -> local_tools.echo cost ₹{lookup['cost_inr']:.2f}: {lookup['output']}\n")
+        print(f"MCP step  -> local_tools.echo cost ₹{lookup['cost_inr']:.2f}: {lookup['content']}\n")
 
         followup = await run.chat(
-            [{"role": "user", "content": f"Tool says: {lookup['output']}. Draft a short customer reply."}],
+            [{"role": "user", "content": f"Tool says: {lookup['content']}. Draft a short customer reply."}],
             model="gpt-4o-mini",
         )
         print(f"LLM step  -> {followup['model']} cost ₹{followup['estimated_cost_inr']:.2f}")
